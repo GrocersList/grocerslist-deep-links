@@ -3,7 +3,7 @@ Contributors: grocerslist
 Requires at least: 4.4
 Author: GRO Holdings, Inc
 Tested up to: 7.1
-Stable tag: 1.34.1
+Stable tag: 1.35.0
 Requires PHP: 7.4
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0
@@ -201,7 +201,7 @@ Send one-off emails to your subscribers, or set up sequences that go out automat
 
 - Fix: members-only gating, the membership bar and the join drawer work again on sites that minify, combine, defer or delay JavaScript with WP Rocket, LiteSpeed Cache, Autoptimize, Perfmatters or SiteGround Optimizer. These optimizers now leave GRO's membership scripts alone.
 
-#### - Unreleased - GRO Forms spam protection
+#### - 12/02/2026 - 1.35.0 - Spam protection for GRO Forms
 
 - GRO Forms spam protection: off until you turn it on, in GRO (Emails → Settings) or in the plugin's settings. Once it is on and GRO's check is available for your account, your GRO forms (signup, Save to Email, content gate and popup) check with Google reCAPTCHA that a person is signing up, with no keys to set up. Its script loads only once a visitor starts using a form, and a short notice under the form names reCAPTCHA. A scripted submission that leaves out the form's own timing value is now refused; a browser's plain form post, sent when JavaScript is off, still goes through.
 - GRO Forms spam protection settings: a new Spam Protection section in the plugin's settings turns spam protection on or off for your GRO forms, or uses your own Google reCAPTCHA v3 or Cloudflare Turnstile keys instead of GRO's check, with a minimum score for reCAPTCHA v3. Your secret key stays on your site, and your forms keep GRO's check until both of your keys are saved.
