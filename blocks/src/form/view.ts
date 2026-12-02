@@ -14,8 +14,10 @@
 import {
   type Captcha,
   captchaOf,
+  keyRefusal,
   retryWith,
   showBadgeIfNoNotice,
+  spent,
   tokenFor,
   warm,
 } from './captcha';
@@ -148,6 +150,11 @@ type Messages = {
   emailInvalid: string;
   // Sent with a consent box the visitor must tick.
   consent: string;
+  // While the spam check's widget asks the visitor (Turnstile's challenge),
+  // and once it ended without their answer: pressing the button again is
+  // what works then, not a reload.
+  check: string;
+  checkAgain: string;
   // Only forms that send it show the returning-visitor line.
   returning?: string;
 };
@@ -162,6 +169,8 @@ const FALLBACK_MESSAGES: Messages = {
   emailMissing: 'Please enter your email address.',
   emailInvalid: 'Please enter a valid email address.',
   consent: 'Tick the box to sign up.',
+  check: 'Please complete the check shown in the form.',
+  checkAgain: 'The check was not completed. Please try again.',
 };
 
 // How long a form that is leaving for its redirect waits for the next page
@@ -190,6 +199,8 @@ const readMessages = (form: HTMLFormElement): Messages => {
         'emailMissing',
         'emailInvalid',
         'consent',
+        'check',
+        'checkAgain',
         'returning',
       ] as Array<keyof Messages>
     ).forEach(key => {
@@ -811,26 +822,32 @@ const setup = (form: HTMLFormElement): void => {
     email.removeAttribute('aria-invalid');
     consent?.removeAttribute('aria-invalid');
 
-    const data = new FormData(form);
-    const payload: Record<string, unknown> = {
-      // Timed from the navigation's start, not from this script or the
-      // visitor's first keystroke: a view script printed in the footer, or
-      // one a "delay JS" optimizer holds back until the first interaction,
-      // starts late, and an address the browser or a password manager fills
-      // in takes no typing. Starting earlier only ever makes a human's time
-      // longer. Whole milliseconds: the route declares an integer, and
-      // WordPress refuses a fraction before the route runs.
-      elapsedMs: Math.round(
-        typeof performance !== 'undefined' && performance.now
-          ? performance.now()
-          : Date.now() - loadedAt
-      ),
+    // What the submit sends, from the form as it is now: read again once the
+    // visitor has had the form back while a spam check asked them (attach).
+    const collect = (): [FormData, Record<string, unknown>] => {
+      const fields = new FormData(form);
+      const body: Record<string, unknown> = {
+        // Timed from the navigation's start, not from this script or the
+        // visitor's first keystroke: a view script printed in the footer, or
+        // one a "delay JS" optimizer holds back until the first interaction,
+        // starts late, and an address the browser or a password manager
+        // fills in takes no typing. Starting earlier only ever makes a
+        // human's time longer. Whole milliseconds: the route declares an
+        // integer, and WordPress refuses a fraction before the route runs.
+        elapsedMs: Math.round(
+          typeof performance !== 'undefined' && performance.now
+            ? performance.now()
+            : Date.now() - loadedAt
+        ),
+      };
+      // A later field of the same name wins, which is how a ticked opt-in's
+      // subscribe=1 overrides the hidden subscribe=0 before it.
+      fields.forEach((value, key) => {
+        body[key] = NUMERIC_FIELDS.includes(key) ? Number(value) : value;
+      });
+      return [fields, body];
     };
-    // A later field of the same name wins, which is how a ticked opt-in's
-    // subscribe=1 overrides the hidden subscribe=0 before it.
-    data.forEach((value, key) => {
-      payload[key] = NUMERIC_FIELDS.includes(key) ? Number(value) : value;
-    });
+    let [data, payload] = collect();
 
     // Only the plugin's own submit route is trusted to say the visitor
     // subscribed, and with what a gate hides. Any other action is posted to
@@ -838,48 +855,98 @@ const setup = (form: HTMLFormElement): void => {
     // when empty.
     const route = ownRoute(attr(form, 'action'), SUBMIT_ROUTE);
 
+    // The check whose token goes with the submit, if any. Only to the
+    // plugin's own route: anywhere else the markup is a post author's.
+    let sent: Captcha | null = null;
+
     // same-origin, not omit: a subscription's answer sets the content gate's
     // cookies, and a browser drops the Set-Cookie of a request made without
     // credentials. No redirect: wherever one leads is not the route, and a
     // POST sent on by 301 or 302 has lost its body anyway. Null for a 2xx
     // whose body is literally null, which json() resolves to: nothing below
-    // may take the answer for an object.
+    // may take the answer for an object. A token it sent is spent, however
+    // the request went: a submit after it gets a fresh one.
     const send = async (): Promise<[Response, Answer | null]> => {
-      const response = await fetch(
-        route ? route.href : attr(form, 'action') || window.location.href,
-        {
-          method: 'POST',
-          credentials: 'same-origin',
-          redirect: 'error',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify(payload),
+      const check = sent;
+      try {
+        const response = await fetch(
+          route ? route.href : attr(form, 'action') || window.location.href,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            redirect: 'error',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify(payload),
+          }
+        );
+        return [
+          response,
+          (await response.json().catch(() => ({}))) as Answer | null,
+        ];
+      } finally {
+        if (check) {
+          spent(check, form);
         }
-      );
-      return [
-        response,
-        (await response.json().catch(() => ({}))) as Answer | null,
-      ];
+      }
     };
 
-    // The check whose token goes with the submit, if any. Only to the
-    // plugin's own route: anywhere else the markup is a post author's.
-    let sent: Captcha | null = null;
-    const attach = async (check: Captcha): Promise<boolean> => {
-      const token = await tokenFor(check, form);
-      if (token !== null) {
-        payload.captchaToken = token;
-        sent = check;
+    // A token for check, if one comes: sent, none, or unanswered when its
+    // widget asked the visitor (Turnstile's challenge) and that ended without
+    // a token. While it asks, the form is the visitor's again (not busy, and
+    // a press sends nothing: the submit is still in flight) and says what to
+    // do; once answered, the submit goes on with the form as it is then.
+    const attach = async (
+      check: Captcha
+    ): Promise<'sent' | 'none' | 'unanswered'> => {
+      let asked = false;
+      const token = await tokenFor(check, form, () => {
+        asked = true;
+        form.removeAttribute('aria-busy');
+        submit.textContent = label;
+        status.textContent = messages.check;
+      });
+      if (asked) {
+        if (token === null) {
+          return 'unanswered';
+        }
+        form.setAttribute('aria-busy', 'true');
+        submit.textContent = messages.busy;
+        status.textContent = '';
+        [data, payload] = collect();
       }
-      return token !== null;
+      if (token === null) {
+        return 'none';
+      }
+      payload.captchaToken = token;
+      delete payload.captchaError;
+      sent = check;
+      return 'sent';
+    };
+
+    // What to do after a check the visitor did not complete: press the
+    // button again, which asks them again. Nothing was sent.
+    const unanswered = (): void => {
+      status.textContent = messages.checkAgain;
+      status.focus();
     };
 
     try {
       stopWarming();
       if (route && captcha) {
-        await attach(captcha);
+        const got = await attach(captcha);
+        if (got === 'unanswered') {
+          unanswered();
+          return;
+        }
+        // The provider's own word that it refused the site key, which the
+        // route keeps for the settings page: the creator's to fix.
+        const refused = got === 'none' ? keyRefusal(captcha, form) : null;
+        if (refused) {
+          payload.captchaError = refused;
+        }
       }
       let [response, body] = await send();
 
@@ -890,7 +957,12 @@ const setup = (form: HTMLFormElement): void => {
       // shows as it is.
       const retry =
         route && !response.ok ? retryWith(response.status, body, sent) : null;
-      if (retry && (await attach(retry))) {
+      const again = retry ? await attach(retry) : 'none';
+      if (again === 'unanswered') {
+        unanswered();
+        return;
+      }
+      if (again === 'sent') {
         [response, body] = await send();
       }
 

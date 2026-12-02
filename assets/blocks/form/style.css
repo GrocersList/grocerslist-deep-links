@@ -96,12 +96,19 @@
  *                           box takes --gl-form-accent (accent-color)
  * .gl-form__status          the result line (role=status)
  * .gl-form__success         a <template> holding the success message
- * .gl-form__legal           under a form GRO's spam check protects
- *                           (FormCaptcha.php): the reCAPTCHA notice Google
- *                           asks for in place of its badge, which the view
- *                           script hides. Small, in the copy's colour; a
- *                           line of its own in every layout, as wide as the
- *                           form and never widening it
+ * .gl-form__legal           under a form a reCAPTCHA protects, GRO's or the
+ *                           creator's own (FormCaptcha.php): the notice
+ *                           Google asks for in place of its badge, which the
+ *                           view script hides. Small, in the copy's colour;
+ *                           a line of its own in every layout, as wide as
+ *                           the form and never widening it
+ * .gl-form__captcha         under a form the creator's own Turnstile
+ *                           protects: the box its widget renders into when
+ *                           Cloudflare needs the visitor to interact. No
+ *                           room while empty, nor while the view script
+ *                           marks it --hidden (Cloudflare keeps the widget
+ *                           out of sight); else a line of its own, as wide
+ *                           as the form and never widening it
  * .gl-form__hp              the honeypot, clipped in place. The rendered
  *                           element repeats this rule inline, so an
  *                           optimizer that drops this stylesheet cannot show
@@ -151,7 +158,8 @@
  * --gl-form-css-states, set by the second rule on a <form> the view script
  * marked done, is a second one: no page is served with one, so an optimizer
  * that keeps only the rules the page's HTML uses drops it with the rules for
- * the states the view script sets (--done, aria-busy), and keeps the first.
+ * the states the view script sets (--done, aria-busy, the Turnstile box's
+ * --hidden), and keeps the first.
  * The view script reads it off a probe of its own. Keep it the second rule.
  */
 
@@ -297,6 +305,37 @@
   font-weight: 400;
   line-height: 1.4;
   text-align: start;
+}
+
+/* Turnstile's box, by the notice's rule: the form's width and none of its
+   own, so the widget Cloudflare shows in it (flexible, 300px at least, or
+   compact, 150px) never widens a form sized to its content. Empty, and so
+   taking no room at all, until the view script renders the widget at the
+   form's first submit. */
+.gl-form .gl-form__form .gl-form__captcha {
+  display: block;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.gl-form .gl-form__form .gl-form__captcha:empty {
+  display: none;
+}
+
+/* Out of the flow, so no room and no gap, while Cloudflare keeps the widget
+   out of sight: from its render until it needs the visitor, and again from
+   each reset (captcha.ts). Never display: none, a clip or no opacity:
+   Cloudflare keeps a hidden widget's iframe rendered, 1px and fixed in the
+   viewport, for the check it runs there. No width either: out of the flow,
+   100% would be some ancestor's, and could reach past the screen's edge. */
+.gl-form .gl-form__form .gl-form__captcha.gl-form__captcha--hidden {
+  position: absolute;
+  width: 0;
+  min-width: 0;
 }
 
 /* A theme's ornaments on paragraphs, and its drop cap. */
@@ -865,6 +904,12 @@
   margin-inline-end: -2em;
 }
 
+/* The same for Turnstile's box, in the form's own type. */
+.gl-form--split .gl-form__form .gl-form__captcha {
+  flex: 0 0 0;
+  margin-inline-end: -1.5em;
+}
+
 .gl-form--split .gl-form__form .gl-form__field {
   align-self: center;
 }
@@ -903,6 +948,11 @@
 .gl-form--compact .gl-form__form .gl-form__legal {
   flex: 0 0 0;
   margin-inline-end: -1em;
+}
+
+.gl-form--compact .gl-form__form .gl-form__captcha {
+  flex: 0 0 0;
+  margin-inline-end: -0.75em;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -15,6 +15,7 @@ import { ContentSyncSection } from '@/components/ContentSyncSection';
 import { DeepLinksSection } from '@/components/DeepLinksSection';
 import { MembershipsSection } from '@/components/MembershipsSection';
 import { SalesPageSection } from '@/components/SalesPageSection';
+import { SpamProtectionSection } from '@/components/SpamProtectionSection';
 import { useSetupContext } from '@/hooks/useSetupContext';
 import type { Toast } from '@/types/ui';
 
@@ -94,6 +95,7 @@ const SettingsConfiguration = () => {
             <SalesPageSection addToast={addToast} />
             <DeepLinksSection addToast={addToast} />
             <ContentSyncSection addToast={addToast} />
+            <SpamProtectionSection addToast={addToast} />
 
             {/* Action Buttons */}
             <Stack direction="row" spacing={2} sx={{ mt: 4 }}>

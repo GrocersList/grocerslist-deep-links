@@ -4,7 +4,9 @@ This plugin connects to GRO (formerly Grocers List) APIs to generate deep links
 for affiliate URLs, to show the creator's GRO forms, to send the site's
 published posts to GRO for the creator's Digest emails, and to run the
 creator's paid memberships. When GRO's spam check is on for the creator, its
-GRO forms also load Google reCAPTCHA in visitors' browsers (below).
+GRO forms also load Google reCAPTCHA in visitors' browsers; a creator who sets
+up their own keys instead gets Google reCAPTCHA v3 or Cloudflare Turnstile
+(below).
 
 - Service: GRO, formerly Grocers List (https://gro.co), provided by GRO
   Holdings, Inc. The plugin calls GRO's API at app.grocerslist.com from the
@@ -92,7 +94,7 @@ GRO forms also load Google reCAPTCHA in visitors' browsers (below).
 - Spam protection, with Google reCAPTCHA (a separate service: Google
   reCAPTCHA Enterprise, provided by Google LLC, which GRO uses as Google
   Cloud's customer, under Google Cloud's terms). Spam protection is off until
-  the creator turns it on in GRO. Once it is on and GRO's spam check is
+  the creator turns it on, in GRO or in the plugin's settings. Once it is on and GRO's spam check is
   available for the creator's account (the creator needs no Google account or
   keys), each of their GRO forms loads Google's reCAPTCHA script
   (`https://www.google.com/recaptcha/enterprise.js`, with GRO's site key) in
@@ -119,6 +121,67 @@ GRO forms also load Google reCAPTCHA in visitors' browsers (below).
   privacy policy.
   [Google Cloud Terms of Service](https://cloud.google.com/terms) and
   [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice).
+- Spam protection settings: in the plugin's settings the creator can turn
+  spam protection on or off for their GRO forms (it is off until they turn it
+  on), a switch GRO keeps for their account: the plugin reads and changes it
+  over GRO's API with the site's GRO API key (`GET` and `POST /api/v1/creator-api/form-spam-protection`), sending
+  only whether it is on. Turned off, no GRO form loads any spam check. The
+  creator can also use keys of their own with one of the two services below
+  instead of GRO's check. Their keys stay on the site: the secret key is sent
+  only to that service, never to GRO, never shown in any page, and never
+  logged. When the creator saves a secret key, the site sends it once to that
+  service's `siteverify` address below with a placeholder in place of a
+  visitor's token, to check the key, and nothing else. GRO is told only
+  whether a submission passed the check (and only a GRO that accepts this),
+  never the token.
+- Spam protection with the creator's own Google reCAPTCHA keys (Google
+  reCAPTCHA v3, provided by Google LLC; the creator is Google's customer under
+  their own agreement with Google, for reCAPTCHA Google Cloud's terms). Each
+  GRO form loads Google's reCAPTCHA script
+  (`https://www.google.com/recaptcha/api.js`, with the creator's site key) in
+  the visitor's browser the first time the visitor clicks, taps or types in
+  the form, or submits it. The script collects hardware and software
+  information, such as device and application data, sends it to Google, and
+  sets a `_grecaptcha` cookie in the visitor's browser. When the visitor
+  submits the form, the script gets a token from Google, which the form sends
+  to the site with the submission; the site's server sends that token and the
+  creator's secret key to Google (`https://www.google.com/recaptcha/api/siteverify`)
+  to check it, and sends nothing else, not the visitor's IP address. Google
+  processes this data for security, fraud and abuse prevention. The plugin
+  stores neither the token nor anything reCAPTCHA collects, and does not log
+  the token. Under each such form the plugin shows the notice "This site is
+  protected by reCAPTCHA." in place of Google's badge. Google's badge can show
+  as well on a page that also uses another plugin's reCAPTCHA, and shows
+  instead on a page cached before the form had the check, which has no notice.
+  It also shows again once the visitor closes the popup, or a content gate
+  opens in place of its form, unless another GRO form on the page still
+  shows the notice.
+  The creator should mention spam protection by Google reCAPTCHA in their
+  site's privacy policy.
+  [Google Cloud Terms of Service](https://cloud.google.com/terms) and
+  [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice).
+- Spam protection with the creator's own Cloudflare Turnstile keys (Cloudflare
+  Turnstile, provided by Cloudflare, Inc.; the creator is Cloudflare's
+  customer). Each GRO form loads Cloudflare's Turnstile script
+  (`https://challenges.cloudflare.com/turnstile/v0/api.js`) in the visitor's
+  browser the first time the visitor clicks, taps or types in the form, or
+  submits it. When the visitor submits the form, the plugin shows Cloudflare's
+  widget inside it, with the creator's site key: it runs a check in the
+  visitor's browser, which sends Cloudflare information about the browser and
+  the device (such as its IP address and User-Agent) to tell people from bots,
+  and stays out of sight unless Cloudflare needs the visitor to tick a box.
+  Cloudflare processes it for the creator to tell people from bots and, as its
+  Turnstile Privacy Addendum says, for its own improvement of that detection. The widget hands the form a
+  token, which the form sends to the site with the submission; the site's
+  server sends that token and the creator's secret key to Cloudflare
+  (`https://challenges.cloudflare.com/turnstile/v0/siteverify`) to check it,
+  and sends nothing else, not the visitor's IP address. The plugin stores
+  neither the token nor anything Turnstile collects, and does not log the
+  token. The creator should mention spam protection by Cloudflare Turnstile in
+  their site's privacy policy.
+  [Cloudflare Website Terms of Use](https://www.cloudflare.com/website-terms/),
+  [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/) and its
+  [Turnstile Privacy Addendum](https://www.cloudflare.com/turnstile-privacy-policy/).
 - When the creator edits a form, or changes the brand colours their forms
   use, GRO sends the site a notice that names that form and carries no
   visitor data (`POST /wp-json/grocerslist/v1/forms/invalidate`), one per
@@ -189,9 +252,14 @@ Legal:
 
 - [Creator Terms of Service](https://gro.co/creator-tos)
 - [Privacy Policy](https://gro.co/privacy)
-- Google reCAPTCHA Enterprise, which GRO uses under Google Cloud's terms:
+- Google reCAPTCHA Enterprise, which GRO uses under Google Cloud's terms, and
+  Google reCAPTCHA v3 with the creator's own keys, under their own agreement:
   [Google Cloud Terms of Service](https://cloud.google.com/terms) and
   [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice)
+- Cloudflare Turnstile, with the creator's own keys:
+  [Cloudflare Website Terms of Use](https://www.cloudflare.com/website-terms/),
+  [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/) and its
+  [Turnstile Privacy Addendum](https://www.cloudflare.com/turnstile-privacy-policy/)
 
 ---
 

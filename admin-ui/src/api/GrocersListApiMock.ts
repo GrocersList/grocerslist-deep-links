@@ -1,4 +1,7 @@
+import { AjaxError } from './AjaxError';
 import type {
+  FieldError,
+  FormSpamProtection,
   IGrocersListApi,
   LinkCountInfo,
   MigrationStatus,
@@ -6,8 +9,13 @@ import type {
   QueueStats,
   ResetFailedResult,
   SalesPageState,
+  SpamProtectionSettings,
+  SpamProtectionUpdate,
   UrlMapping,
 } from './IGrocersListApi';
+
+// A key as the plugin keeps one (FormCaptcha::isKey()).
+const CAPTCHA_KEY = /^[A-Za-z0-9_-]{10,100}$/;
 
 const STORAGE_KEY = 'grocers_list_mock_state';
 
@@ -22,6 +30,20 @@ const getDefaultState = (): GrocersListPluginState => ({
 });
 
 export class GrocersListApiMock implements IGrocersListApi {
+  private formSpamProtection: FormSpamProtection = {
+    available: true,
+    enabled: true,
+  };
+
+  private spamProtectionSettings: SpamProtectionSettings = {
+    provider: 'gro',
+    usesOwnKeys: false,
+    recaptchaV3: { siteKey: '', hasSecretKey: false, minScore: 0.5 },
+    turnstile: { siteKey: '', hasSecretKey: false },
+    problem: null,
+    report: null,
+  };
+
   private delay(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
@@ -289,5 +311,97 @@ export class GrocersListApiMock implements IGrocersListApi {
     state.menuItemLabel = '';
     this.setSalesPageStateToStorage(state);
     return state;
+  }
+
+  async getFormSpamProtection(): Promise<FormSpamProtection> {
+    await this.delay(300);
+    return this.formSpamProtection;
+  }
+
+  async updateFormSpamProtection(
+    enabled: boolean
+  ): Promise<FormSpamProtection> {
+    await this.delay(300);
+    this.formSpamProtection = { available: true, enabled };
+    return this.formSpamProtection;
+  }
+
+  async getSpamProtectionSettings(): Promise<SpamProtectionSettings> {
+    await this.delay(300);
+    return this.spamProtectionSettings;
+  }
+
+  // As the server checks and saves it (AjaxController).
+  async updateSpamProtectionSettings(
+    update: SpamProtectionUpdate
+  ): Promise<SpamProtectionSettings> {
+    await this.delay(500);
+    const keys: Array<[string, string | undefined]> = [
+      ['recaptchaV3SiteKey', update.recaptchaV3SiteKey],
+      ['recaptchaV3SecretKey', update.recaptchaV3SecretKey],
+      ['turnstileSiteKey', update.turnstileSiteKey],
+      ['turnstileSecretKey', update.turnstileSecretKey],
+    ];
+    const errors: FieldError[] = keys
+      .filter(([, value]) => value && !CAPTCHA_KEY.test(value))
+      .map(([field]) => ({
+        field,
+        message:
+          'A key is 10 to 100 letters, digits, dashes (-) or underscores (_).',
+      }));
+    const was = this.spamProtectionSettings;
+    const typed = update.recaptchaV3MinScore;
+    const score =
+      typed === undefined ? was.recaptchaV3.minScore : Number(typed);
+    if (typed?.trim() === '' || !(score >= 0 && score <= 1)) {
+      errors.push({
+        field: 'recaptchaV3MinScore',
+        message: 'Enter a minimum score from 0.0 to 1.0.',
+      });
+    }
+    if (errors.length) {
+      throw new AjaxError('grocers_list_update_spam_protection_settings', 400, {
+        error: 'Some spam protection settings need fixing.',
+        errors,
+      });
+    }
+
+    const recaptchaV3 = {
+      siteKey: update.recaptchaV3SiteKey ?? was.recaptchaV3.siteKey,
+      hasSecretKey:
+        !!update.recaptchaV3SecretKey ||
+        (!update.clearRecaptchaV3SecretKey && was.recaptchaV3.hasSecretKey),
+      minScore: Math.round(score * 100) / 100,
+    };
+    const turnstile = {
+      siteKey: update.turnstileSiteKey ?? was.turnstile.siteKey,
+      hasSecretKey:
+        !!update.turnstileSecretKey ||
+        (!update.clearTurnstileSecretKey && was.turnstile.hasSecretKey),
+    };
+    const own =
+      update.provider === 'recaptcha_v3'
+        ? recaptchaV3
+        : update.provider === 'turnstile'
+          ? turnstile
+          : null;
+    this.spamProtectionSettings = {
+      provider: update.provider,
+      usesOwnKeys: !!own && own.siteKey !== '' && own.hasSecretKey,
+      recaptchaV3,
+      turnstile,
+      problem: null,
+      report: null,
+    };
+    // As the server says of a reCAPTCHA secret key, which Google checks only
+    // with a visitor's token.
+    return update.recaptchaV3SecretKey
+      ? {
+          ...this.spamProtectionSettings,
+          notes: [
+            'Google checks a secret key only with a token from a visitor, so this one is checked at the next signup.',
+          ],
+        }
+      : this.spamProtectionSettings;
   }
 }

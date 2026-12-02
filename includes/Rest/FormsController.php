@@ -8,6 +8,7 @@ use GrocersList\Blocks\FormRenderer;
 use GrocersList\Blocks\FormSignature;
 use GrocersList\Blocks\GateContent;
 use GrocersList\Service\ApiClient;
+use GrocersList\Service\CaptchaVerifier;
 use GrocersList\Service\FormConfigCache;
 use GrocersList\Settings\PluginSettings;
 use GrocersList\Support\GateCookie;
@@ -62,19 +63,22 @@ class FormsController extends PublicFormController
     private PostPayload $payload;
     private GateCookie $gateCookie;
     private GateContent $gates;
+    private CaptchaVerifier $captchaVerifier;
 
     public function __construct(
         ?FormConfigCache $forms = null,
         ?WprmRecipes $wprm = null,
         ?RateLimiter $rateLimiter = null,
         ?GateCookie $gateCookie = null,
-        ?GateContent $gates = null
+        ?GateContent $gates = null,
+        ?CaptchaVerifier $captchaVerifier = null
     ) {
         parent::__construct($rateLimiter);
         $this->forms = $forms ?? new FormConfigCache();
         $this->payload = new PostPayload($wprm ?? new WprmRecipes());
         $this->gateCookie = $gateCookie ?? new GateCookie();
         $this->gates = $gates ?? new GateContent();
+        $this->captchaVerifier = $captchaVerifier ?? new CaptchaVerifier();
     }
 
     public function register(): void
@@ -121,7 +125,10 @@ class FormsController extends PublicFormController
                 'gatePostId' => ['type' => 'integer'],
                 // The spam check's token (FormCaptcha). No maxLength: one
                 // past GRO's cap goes as none rather than refusing the
-                // submission. Never logged.
+                // submission. Never logged. Beside it, without one, the
+                // view script may send captchaError, which is not declared:
+                // a malformed one is ignored, never a refused submission
+                // (keyRefusal()).
                 'captchaToken' => ['type' => 'string'],
             ],
         ]);
@@ -256,6 +263,26 @@ class FormsController extends PublicFormController
             return $this->unknownForm();
         }
 
+        // The form's spam check, as its config and the site's settings have it
+        // now (a cached page may carry another). The creator's own check is
+        // this site's to make, and a submission without its token cannot pass
+        // it: refused before the per-IP limit, as the screen's checks are,
+        // since it costs nothing to tell, and the view script then gets a
+        // token for the check named and submits once more, which counts.
+        $captcha = FormCaptcha::forConfig($config);
+        $captchaToken = FormCaptcha::token($request->get_param('captchaToken'));
+        if ($captcha !== null && $captcha->isOwn() && $captchaToken === '') {
+            $refused = self::keyRefusal($captcha, $request->get_param('captchaError'));
+            Logger::debug('FormsController: no token for the site\'s own spam check'
+                . ($refused !== '' ? ' (the browser reports ' . $captcha->provider() . ' error ' . $refused . ')' : '')
+                . ', formId=' . self::logId($formId));
+            if ($refused !== '') {
+                PluginSettings::noteCaptchaReport($captcha->provider(), $refused);
+            }
+
+            return $this->captchaProblem('captcha_required', $captcha);
+        }
+
         $retryAfter = $this->overLimit(self::submitLimit($kind), [$kind]);
         if ($retryAfter !== null) {
             return $this->rateLimited($retryAfter, $kind);
@@ -296,6 +323,21 @@ class FormsController extends PublicFormController
             );
         }
 
+        // The creator's own check, asked of its provider once the slot is
+        // spent and every check made here has passed, so no call goes out
+        // for a submission refused anyway. A token it refuses is refused here,
+        // and GRO is not asked; one it cannot be asked about, or asked about
+        // with a secret key it refuses, goes on unchecked
+        // (CaptchaVerifier::UNREACHABLE, MISCONFIGURED).
+        $verified = false;
+        if ($captcha !== null && $captcha->isOwn()) {
+            $verdict = $this->captchaVerifier->verify($captcha, $captchaToken);
+            if ($verdict === CaptchaVerifier::FAIL) {
+                return $this->captchaProblem('captcha_failed', $captcha);
+            }
+            $verified = $verdict === CaptchaVerifier::PASS;
+        }
+
         $payload = ['email' => $email];
 
         $firstName = sanitize_text_field((string) $request->get_param('firstName'));
@@ -327,11 +369,19 @@ class FormsController extends PublicFormController
         // config asks for, with the visitor's token when they sent one, and
         // no captcha at all for a form without one, which a GRO before the
         // check would refuse. With no token the submission still goes: GRO
-        // decides, and in its monitor mode takes it.
+        // decides, and in its monitor mode takes it. The creator's own check,
+        // passed here, goes as verified, and only to a GRO whose config
+        // carried spamProtection; one that went on unchecked goes without a
+        // captcha.
         unset($payload['captcha']);
-        $captcha = FormCaptcha::forConfig($config);
+        $captchaPayload = null;
         if ($captcha !== null) {
-            $payload['captcha'] = $captcha->payload(FormCaptcha::token($request->get_param('captchaToken')));
+            $captchaPayload = $captcha->isOwn()
+                ? ($verified ? $captcha->verifiedPayload() : null)
+                : $captcha->payload($captchaToken);
+        }
+        if ($captchaPayload !== null) {
+            $payload['captcha'] = $captchaPayload;
         }
 
         // Read after grocerslist_form_payload, so the Advanced Tracking
@@ -544,11 +594,7 @@ class FormsController extends PublicFormController
      * GRO's spam check refusing the submission (its 498), by GRO's code:
      * captcha_required when it came with no token, captcha_failed for one
      * GRO did not take (invalid, too low a score, or made on another host);
-     * any other code, or none, is captcha_failed. Each names the form's check
-     * when the config has one, so the view script can get a token for it and
-     * submit once more: from a page cached without the form's key, or with a
-     * key GRO has replaced since. As with every refusal, no gate cookie and
-     * no gate content.
+     * any other code, or none, is captcha_failed.
      *
      * @param array $response
      * @return \WP_REST_Response
@@ -556,7 +602,26 @@ class FormsController extends PublicFormController
     private function captchaRefused($response, ?FormCaptcha $captcha)
     {
         $body = json_decode((string) wp_remote_retrieve_body($response), true);
-        $problem = is_array($body) && ($body['code'] ?? null) === 'captcha_required'
+
+        return $this->captchaProblem(
+            is_array($body) && ($body['code'] ?? null) === 'captcha_required' ? 'captcha_required' : 'captcha_failed',
+            $captcha
+        );
+    }
+
+    /**
+     * A spam check's refusal, GRO's or the site's own: captcha_required for
+     * no token, captcha_failed for one not taken. Each names the form's check
+     * when there is one, so the view script can get a token for it and
+     * submit once more: from a page cached without the form's key, or with a
+     * key or a provider changed since. As with every refusal, no gate cookie
+     * and no gate content.
+     *
+     * @return \WP_REST_Response
+     */
+    private function captchaProblem(string $code, ?FormCaptcha $captcha)
+    {
+        $problem = $code === 'captcha_required'
             ? $this->problem(
                 400,
                 'captcha_required',
@@ -577,6 +642,30 @@ class FormsController extends PublicFormController
         }
 
         return $problem;
+    }
+
+    /**
+     * The code the visitor's browser says the provider refused the site's own
+     * check with ($report, captchaError: { provider, siteKey, code }, from
+     * the view script), for the settings page; '' unless it names that check
+     * as it is now, provider and site key (not a page cached with a key
+     * replaced since), and a code the provider uses for a site key or a host
+     * it refuses (PluginSettings::CAPTCHA_KEY_REFUSALS). It never goes to
+     * GRO, and changes nothing else: the submission it came with has no
+     * token and is refused all the same.
+     *
+     * @param mixed $report
+     */
+    private static function keyRefusal(FormCaptcha $captcha, $report): string
+    {
+        $code = is_array($report) ? ($report['code'] ?? null) : null;
+
+        return is_string($code)
+            && ($report['provider'] ?? null) === $captcha->provider()
+            && ($report['siteKey'] ?? null) === $captcha->siteKey()
+            && in_array($code, PluginSettings::CAPTCHA_KEY_REFUSALS[$captcha->provider()] ?? [], true)
+            ? $code
+            : '';
     }
 
     /**

@@ -74,7 +74,9 @@ use GrocersList\Support\RequestFinisher;
  * a body) purges once, for the pages cached without the form meanwhile —
  * from a refresh only in the request holding its lock, and never after a
  * final answer nor on a first fetch (refresh()). A page view that asks GRO
- * itself for an overdue refresh event does not: that is a last resort.
+ * itself for an overdue refresh event does not: that is a last resort. The
+ * hint's read for every form at once (invalidateAll()), after a change the
+ * site itself asked GRO for, purges as the hints would.
  *
  * Every config read runs through the grocerslist_form_config filter, which is
  * how a site overrides a form — and how a local WordPress renders one without
@@ -152,6 +154,9 @@ class FormConfigCache
 
     /** Seconds runDeferred() spends at most, so a page with many forms still ends its request in time. */
     private const DEFERRED_BUDGET = 15;
+
+    /** Seconds within which invalidateAll() starts a read: an admin waits on it. */
+    private const INVALIDATE_ALL_BUDGET = 10;
 
     /** GRO's answers that say there is nothing to show — not failures to serve a stale copy through. */
     private const FINAL_STATUSES = [401, 403, 404];
@@ -393,8 +398,60 @@ class FormConfigCache
      */
     public function invalidate(string $hash): void
     {
+        if ($this->reread($hash)) {
+            $this->purger->purgeAll($hash);
+        }
+    }
+
+    /**
+     * What GRO's hint does, for every form at once: the popup and each form
+     * on the fingerprint record (every form this site has shown) re-read
+     * now, in full, by invalidate()'s rules, for a change GRO makes to all of
+     * them that this site asked for itself. The creator's spam-protection switch
+     * (Admin\AjaxController) is one: every config carries it. The next page
+     * view then renders what GRO has now, and the page cache is purged once,
+     * not once per form, when any config changed, and forced past the
+     * purger's debounce, as a creator's own change is (a second switch within
+     * ten seconds must still reach the cached pages). An admin waits on it, so
+     * it starts no read after INVALIDATE_ALL_BUDGET; GRO's own hints, which
+     * follow the change, cover the rest.
+     *
+     * @return bool Whether it purged.
+     */
+    public function invalidateAll(): bool
+    {
+        $start = $this->now();
+        $behind = false;
+
+        // As strings: a hash of digits alone is an integer key in PHP.
+        foreach (array_keys($this->fingerprints()) as $hash) {
+            if ($this->now() - $start >= self::INVALIDATE_ALL_BUDGET) {
+                Logger::debug('FormConfigCache: no time left to re-read every form; GRO\'s hints cover the rest');
+
+                break;
+            }
+
+            $behind = $this->reread((string) $hash) || $behind;
+        }
+
+        if ($behind) {
+            $this->purger->purgeAll('', true);
+        }
+
+        return $behind;
+    }
+
+    /**
+     * invalidate()'s read, without its purge.
+     *
+     * @return bool Whether the page cache is behind GRO for $hash: the config
+     *              changed from its record, or came back after GRO could not
+     *              give it.
+     */
+    private function reread(string $hash): bool
+    {
         if (!self::isHash($hash)) {
-            return;
+            return false;
         }
 
         $key = self::PREFIX . $hash;
@@ -403,7 +460,7 @@ class FormConfigCache
             delete_transient($key);
             $this->deleteLkg($key);
 
-            return;
+            return false;
         }
 
         $held = $this->entry($key);
@@ -413,7 +470,7 @@ class FormConfigCache
         if ($held !== null && !$hadBody) {
             $since = $this->now() - $held['checkedAt'];
             if ($since < self::FRESH_FOR) {
-                return;
+                return false;
             }
 
             // Nothing held for the form and no fingerprint ever: this site has
@@ -444,13 +501,13 @@ class FormConfigCache
             $fingerprints = $this->fingerprints();
             if (!array_key_exists($hash, $fingerprints)
                 && $since <= self::CONFIG_TTL + ApiClient::FORM_READ_TIMEOUT) {
-                return;
+                return false;
             }
         }
 
         [$body, $answered, $status, $recovered] = $this->load($key, true);
         if (!$answered) {
-            return;
+            return false;
         }
 
         // load() writes no fingerprint, so one read serves both.
@@ -466,16 +523,16 @@ class FormConfigCache
                 $this->expire(self::LIST_TRANSIENT);
             }
 
-            return;
+            return false;
         }
 
         $fingerprint = self::fingerprint($body);
         if ($known && $fingerprints[$hash] === $fingerprint) {
             if ($recovered) {
-                $this->purgeRecovered($key);
+                Logger::debug("FormConfigCache: GRO is back for {$key}; purging the page cache");
             }
 
-            return;
+            return $recovered;
         }
 
         $fingerprints[$hash] = $fingerprint;
@@ -489,11 +546,11 @@ class FormConfigCache
         // GRO had failed to answer for it and pages were cached without it.
         // The record is saved before the purge so a purge that dies part-way
         // cannot make the next hint purge again.
-        if ($known) {
-            $this->purger->purgeAll($hash);
-        } elseif ($recovered) {
-            $this->purgeRecovered($key);
+        if (!$known && $recovered) {
+            Logger::debug("FormConfigCache: GRO is back for {$key}; purging the page cache");
         }
+
+        return $known || $recovered;
     }
 
     /**

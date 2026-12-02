@@ -816,6 +816,86 @@ class ApiClient
         return $headers;
     }
 
+    /**
+     * The creator's switch for spam protection on their GRO forms. GRO keeps
+     * it (HQ changes it too), and every form config carries it as
+     * spamProtection.enabled, which is what rendering and the submit route
+     * read (Blocks\FormCaptcha).
+     *
+     * @param string $apiKey
+     * @return bool|\WP_Error Whether it is on; a WP_Error without a key, on a
+     *                        transport failure, for any status but a 2xx (its
+     *                        data carries the status: 404 from a GRO before
+     *                        the switch, also for a 2xx that is not a JSON
+     *                        object, below) and for a 2xx JSON object without
+     *                        a boolean enabled.
+     */
+    static function getFormSpamProtection(string $apiKey)
+    {
+        return self::formSpamProtection($apiKey, null);
+    }
+
+    /**
+     * Turns the switch on or off; GRO then sends the site its hint for each
+     * form, as for an edit. GRO checks the body strictly: enabled alone.
+     *
+     * @param string $apiKey
+     * @param bool $enabled
+     * @return bool|\WP_Error As getFormSpamProtection(): the switch as GRO
+     *                        now has it.
+     */
+    static function updateFormSpamProtection(string $apiKey, bool $enabled)
+    {
+        return self::formSpamProtection($apiKey, $enabled);
+    }
+
+    /**
+     * @return bool|\WP_Error
+     */
+    private static function formSpamProtection(string $apiKey, ?bool $enabled)
+    {
+        if (!$apiKey) return new \WP_Error('invalid_api_key', 'Invalid API key');
+
+        $url = "https://" . Config::getApiBaseDomain() . "/api/v1/creator-api/form-spam-protection";
+        $headers = [
+            'Accept' => 'application/json',
+            'x-api-key' => $apiKey,
+            'x-gl-plugin-version' => Config::getPluginVersion(),
+        ];
+
+        $response = $enabled === null
+            ? wp_remote_get($url, [
+                'headers' => $headers,
+                'timeout' => self::FORM_READ_TIMEOUT,
+            ])
+            : wp_remote_post($url, [
+                'headers' => $headers + ['Content-Type' => 'application/json'],
+                'body' => wp_json_encode(['enabled' => $enabled]),
+                'timeout' => self::FORM_READ_TIMEOUT,
+            ]);
+
+        if (is_wp_error($response)) {
+            Logger::debug("formSpamProtection transport error: " . $response->get_error_message());
+
+            return $response;
+        }
+
+        $status = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response));
+        if ($status < 200 || $status >= 300 || !is_object($body) || !is_bool($body->enabled ?? null)) {
+            // A GRO without the switch has no API route for it: Express
+            // answers the POST with a 404, but its web app answers the GET
+            // with its page and a 200, as for any path it does not know. A
+            // 2xx that is not a JSON object is that GRO.
+            $missing = $status >= 200 && $status < 300 && !is_object($body);
+            Logger::debug("formSpamProtection: GRO answered " . $status . ($missing ? ' without a JSON object' : ''));
+
+            return new \WP_Error('grocerslist_spam_protection_unavailable', 'GRO answered ' . $status, ['status' => $missing ? 404 : $status]);
+        }
+
+        return $body->enabled;
+    }
+
     static function updateMembershipsEnabled(string $apiKey, string $enabled)
     {
         if (!$apiKey) return new \WP_Error('invalid_api_key', 'Invalid API key');;

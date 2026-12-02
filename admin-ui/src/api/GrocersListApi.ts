@@ -1,7 +1,11 @@
+import { AjaxError } from './AjaxError';
 import type {
+  FormSpamProtection,
   IGrocersListApi,
   LinkCountInfo,
   SalesPageState,
+  SpamProtectionSettings,
+  SpamProtectionUpdate,
 } from './IGrocersListApi';
 
 export class GrocersListApi implements IGrocersListApi {
@@ -18,9 +22,9 @@ export class GrocersListApi implements IGrocersListApi {
       body,
     });
 
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      throw new Error(`Failed action: ${action}`);
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new AjaxError(action, res.status, json?.data);
     }
 
     return json;
@@ -139,6 +143,62 @@ export class GrocersListApi implements IGrocersListApi {
 
   async removeSalesPage(): Promise<SalesPageState> {
     const res = await this.post('grocers_list_remove_sales_page', {});
+    return res.data;
+  }
+
+  async getFormSpamProtection(): Promise<FormSpamProtection> {
+    const res = await this.post('grocers_list_get_form_spam_protection', {});
+    return res.data;
+  }
+
+  async updateFormSpamProtection(
+    enabled: boolean
+  ): Promise<FormSpamProtection> {
+    const res = await this.post('grocers_list_update_form_spam_protection', {
+      enabled: enabled ? '1' : '0',
+    });
+    return res.data;
+  }
+
+  async getSpamProtectionSettings(): Promise<SpamProtectionSettings> {
+    const res = await this.post(
+      'grocers_list_get_spam_protection_settings',
+      {}
+    );
+    return res.data;
+  }
+
+  async updateSpamProtectionSettings(
+    update: SpamProtectionUpdate
+  ): Promise<SpamProtectionSettings> {
+    // A field left out keeps what is saved; an empty secret key would too.
+    const params: Record<string, string> = { provider: update.provider };
+    const fields = {
+      recaptchaV3SiteKey: update.recaptchaV3SiteKey,
+      recaptchaV3MinScore: update.recaptchaV3MinScore,
+      turnstileSiteKey: update.turnstileSiteKey,
+    };
+    Object.entries(fields).forEach(([name, value]) => {
+      if (value !== undefined) {
+        params[name] = value;
+      }
+    });
+    if (update.recaptchaV3SecretKey) {
+      params.recaptchaV3SecretKey = update.recaptchaV3SecretKey;
+    }
+    if (update.clearRecaptchaV3SecretKey) {
+      params.clearRecaptchaV3SecretKey = '1';
+    }
+    if (update.turnstileSecretKey) {
+      params.turnstileSecretKey = update.turnstileSecretKey;
+    }
+    if (update.clearTurnstileSecretKey) {
+      params.clearTurnstileSecretKey = '1';
+    }
+    const res = await this.post(
+      'grocers_list_update_spam_protection_settings',
+      params
+    );
     return res.data;
   }
 }

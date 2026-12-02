@@ -83,7 +83,12 @@ class Plugin
         // below.
         $contentPublisher = new ContentPublisher(new PostPayload($wprmRecipes), $wprmRecipes);
 
-        $ajaxController = new AjaxController($creatorSettingsFetcher, $salesPage, $contentPublisher);
+        // One copy of GRO's form configs for the request: the forms, the
+        // routes, and the settings page's spam-protection switch, which has
+        // every form read again once GRO has it.
+        $formConfigCache = new FormConfigCache();
+
+        $ajaxController = new AjaxController($creatorSettingsFetcher, $salesPage, $contentPublisher, $formConfigCache);
         $ajaxController->register();
 
         $publicAjaxController = new PublicAjaxController();
@@ -135,7 +140,6 @@ class Plugin
         $categoryGating = new CategoryGating();
         $categoryGating->register();
 
-        $formConfigCache = new FormConfigCache();
         // A server with no finish function cannot send the page before its
         // stale form configs are refreshed, so the refresh runs as a WP-Cron
         // event that carries the cache key (FormConfigCache::runDeferred()).

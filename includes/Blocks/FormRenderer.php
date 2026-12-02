@@ -379,7 +379,7 @@ class FormRenderer
 
         $html .= '<p class="gl-form__status" id="' . $statusId . '" role="status" aria-live="polite" tabindex="-1"></p>'
             . '<template class="gl-form__success">' . esc_html($form['successMessage']) . '</template>'
-            . ($captcha !== null ? $captcha->attribution() : '');
+            . ($captcha !== null ? $captcha->markup() : '');
 
         $html .= '<div class="gl-form__hp" style="' . esc_attr(self::HONEYPOT_STYLE) . '" aria-hidden="true">'
             . '<label>' . esc_html__('Website', 'grocers-list')
@@ -526,7 +526,8 @@ class FormRenderer
             'redirectUrl'      => $kind === 'CONTENT_GATE' ? '' : self::redirectUrl($design['redirectUrl'] ?? null),
             'colors'           => $useBrandColors ? self::brandColors($design, $brand) : [],
             // The spam check (FormCaptcha), null for none: a config without
-            // spamProtection, as from a GRO before it, renders as before.
+            // spamProtection, as from a GRO before it, renders as before
+            // unless the creator saved keys of their own.
             'captcha'          => FormCaptcha::forConfig($config),
         ];
     }
@@ -826,12 +827,20 @@ class FormRenderer
      * of its own, such as a host firewall's page: the submit route's 429s say
      * how long to wait. "emailInvalid" is the submit route's invalid_email
      * detail word for word, so editing the address takes that line back
-     * whichever of the two said it.
+     * whichever of the two said it. "check" while a spam check's widget asks
+     * the visitor (Turnstile's challenge), "checkAgain" once it ended
+     * without their answer: on every form, as a refusal can name the
+     * creator's Turnstile on a page printed with another check or none.
      *
      * @return array<string, string>
      */
     private static function viewStrings(string $kind, bool $consent): array
     {
+        $check = [
+            'check'      => __('Please complete the check shown in the form.', 'grocers-list'),
+            'checkAgain' => __('The check was not completed. Please try again.', 'grocers-list'),
+        ];
+
         if ($kind === 'SAVE_TO_EMAIL') {
             return [
                 'busy'         => __("Sending\u{2026}", 'grocers-list'),
@@ -840,7 +849,7 @@ class FormRenderer
                 'throttled'    => __('Too many requests from here. Please try again later.', 'grocers-list'),
                 'emailMissing' => __('Please enter your email address.', 'grocers-list'),
                 'emailInvalid' => __('Please enter a valid email address.', 'grocers-list'),
-            ];
+            ] + $check;
         }
 
         $strings = [
@@ -851,7 +860,7 @@ class FormRenderer
             'throttled'    => __('Too many signups from here. Please try again later.', 'grocers-list'),
             'emailMissing' => __('Please enter your email address.', 'grocers-list'),
             'emailInvalid' => __('Please enter a valid email address.', 'grocers-list'),
-        ];
+        ] + $check;
 
         if ($consent) {
             $strings['consent'] = __('Tick the box to sign up.', 'grocers-list');
