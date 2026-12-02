@@ -200,3 +200,7 @@ Send one-off emails to your subscribers, or set up sequences that go out automat
 #### - 11/23/2026 - 1.34.1 - Memberships work with JavaScript optimizers
 
 - Fix: members-only gating, the membership bar and the join drawer work again on sites that minify, combine, defer or delay JavaScript with WP Rocket, LiteSpeed Cache, Autoptimize, Perfmatters or SiteGround Optimizer. These optimizers now leave GRO's membership scripts alone.
+
+#### - Unreleased - GRO Forms spam protection
+
+- GRO Forms spam protection: off until you turn it on in GRO (Emails → Settings). Once it is on and GRO's check is available for your account, your GRO forms (signup, Save to Email, content gate and popup) check with Google reCAPTCHA that a person is signing up, with no keys to set up. Its script loads only once a visitor starts using a form, and a short notice under the form names reCAPTCHA. A scripted submission that leaves out the form's own timing value is now refused; a browser's plain form post, sent when JavaScript is off, still goes through.

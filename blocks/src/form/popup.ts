@@ -4,6 +4,7 @@
 // the same page, so whether this visitor sees it, and when, is decided here
 // (docs/FORMS.md → The popup).
 
+import { showBadgeIfNoNotice } from './captcha';
 import {
   all,
   attr,
@@ -171,6 +172,8 @@ export const popup = (): void => {
     if (!subscribed && !preview) {
       keep(DISMISSED_COOKIE, hash, number('dismiss-days') * DAY);
     }
+    // Its form's reCAPTCHA notice is out of sight now (captcha.ts).
+    showBadgeIfNoNotice();
   });
   // The form's own event, after its success message. Signed up, the visitor
   // never sees this popup again, an `everyone` one included: the cookie is

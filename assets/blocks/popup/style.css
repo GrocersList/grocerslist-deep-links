@@ -352,7 +352,8 @@ html.gl-popup-open {
   justify-content: center;
 }
 
-.gl-popup .gl-form .gl-form__form .gl-form__status {
+.gl-popup .gl-form .gl-form__form .gl-form__status,
+.gl-popup .gl-form .gl-form__form .gl-form__legal {
   text-align: center;
 }
 

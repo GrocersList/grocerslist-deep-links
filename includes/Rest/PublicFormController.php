@@ -58,10 +58,12 @@ abstract class PublicFormController
         // An old ts is fine — page caches serve the same form for hours, and
         // Blocks/GateCache serves one revealed form, signature and all, to
         // every subscriber in its window, so do not narrow this. A ts in the
-        // future, or a submission faster than a human can type, is not.
+        // future, or a submission faster than a human can type, is not; nor
+        // is one without a time at all, unless it is the browser's own form
+        // post (formPost()).
         $elapsedMs = $request->get_param('elapsedMs');
         if ($ts > time() + self::MAX_CLOCK_SKEW
-            || ($elapsedMs !== null && (int) $elapsedMs < self::MIN_ELAPSED_MS)) {
+            || ($elapsedMs === null ? !self::formPost($request) : (int) $elapsedMs < self::MIN_ELAPSED_MS)) {
             return $this->problem(
                 400,
                 'too_fast',
@@ -71,6 +73,25 @@ abstract class PublicFormController
         }
 
         return null;
+    }
+
+    /**
+     * Whether the request is a browser's own post of a GRO form, which its
+     * markup (method="post" to the submit route) sends whenever the view
+     * script does not take the submit: JavaScript off, the script blocked or
+     * broken, or held back by a "delay JS" optimizer until after the
+     * visitor's first press. Form-encoded, and with no elapsedMs, which only
+     * the script can measure. Every view script since 1.30.0 posts JSON and
+     * times every submit, so a submission without a time is let through only
+     * when it is one of these.
+     *
+     * @param \WP_REST_Request $request
+     */
+    private static function formPost($request): bool
+    {
+        $type = explode(';', (string) $request->get_header('content_type'), 2)[0];
+
+        return in_array(strtolower(trim($type)), ['application/x-www-form-urlencoded', 'multipart/form-data'], true);
     }
 
     /**

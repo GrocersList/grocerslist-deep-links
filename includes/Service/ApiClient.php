@@ -689,9 +689,14 @@ class ApiClient
      * stays under the 30s at which GRO's API cuts a request off; PHP's
      * max_execution_time, often 30s, still covers the wait.
      *
+     * GRO's spam check refuses a submission with 498 and a code,
+     * captcha_required or captcha_failed, which the caller maps; GRO checks
+     * this body strictly, so captcha goes only for a form whose config asks
+     * for the check (Blocks\FormCaptcha).
+     *
      * @param string $apiKey
      * @param string $hash
-     * @param array $payload {email, firstName?, subscribe, optInShown, page: {url, title, categories, imageUrl?}}
+     * @param array $payload {email, firstName?, subscribe, optInShown, page: {url, title, categories, imageUrl?}, captcha?: {provider: 'GRO', token?}}
      * @return array|\WP_Error
      */
     static function submitForm(string $apiKey, string $hash, array $payload)

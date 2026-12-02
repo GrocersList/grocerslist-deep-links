@@ -12,6 +12,14 @@
 // page has one (popup.ts).
 
 import {
+  type Captcha,
+  captchaOf,
+  retryWith,
+  showBadgeIfNoNotice,
+  tokenFor,
+  warm,
+} from './captcha';
+import {
   all,
   attr,
   create,
@@ -38,6 +46,9 @@ interface Answer {
   errors?: Array<{ field?: unknown } | null>;
   // What the gate the form sits in hides, once the visitor has subscribed.
   gate?: { html?: unknown } | null;
+  // On a refusal by the form's spam check (captcha_required,
+  // captcha_failed): the check to get a token for (captcha.ts).
+  captcha?: unknown;
   // Sent only when the creator has Advanced Tracking on in GRO: GRO's hash
   // of the subscriber's address (SHA-256 hex of it, trimmed and lowercased)
   // and which of the site's ad networks to hand it to.
@@ -375,6 +386,9 @@ const open = (gate: HTMLElement, html: string, focus: boolean): void => {
   if (focus && start) {
     focusStart(start);
   }
+
+  // The gate's form, and its reCAPTCHA notice, are gone (captcha.ts).
+  showBadgeIfNoNotice();
 };
 
 // The REST API's root as rest_url() gives it, which FormRenderer prints
@@ -711,6 +725,13 @@ const setup = (form: HTMLFormElement): void => {
   const messages = readMessages(form);
   const kind = attr(form, 'data-gl-kind') || '';
   const eventName = attr(form, 'data-gl-event') || 'grocerslist:subscribed';
+  // The form's spam check as its markup has it, null for none (captcha.ts),
+  // and what stops it loading ahead of the first submit (below).
+  const captcha = captchaOf(
+    attr(form, 'data-gl-captcha'),
+    attr(form, 'data-gl-captcha-key')
+  );
+  let stopWarming: () => void = noop;
 
   let inFlight = false;
 
@@ -817,11 +838,13 @@ const setup = (form: HTMLFormElement): void => {
     // when empty.
     const route = ownRoute(attr(form, 'action'), SUBMIT_ROUTE);
 
-    try {
-      // same-origin, not omit: a subscription's answer sets the content
-      // gate's cookies, and a browser drops the Set-Cookie of a request made
-      // without credentials. No redirect: wherever one leads is not the
-      // route, and a POST sent on by 301 or 302 has lost its body anyway.
+    // same-origin, not omit: a subscription's answer sets the content gate's
+    // cookies, and a browser drops the Set-Cookie of a request made without
+    // credentials. No redirect: wherever one leads is not the route, and a
+    // POST sent on by 301 or 302 has lost its body anyway. Null for a 2xx
+    // whose body is literally null, which json() resolves to: nothing below
+    // may take the answer for an object.
+    const send = async (): Promise<[Response, Answer | null]> => {
       const response = await fetch(
         route ? route.href : attr(form, 'action') || window.location.href,
         {
@@ -835,9 +858,41 @@ const setup = (form: HTMLFormElement): void => {
           body: JSON.stringify(payload),
         }
       );
-      // Null for a 2xx whose body is literally null, which json() resolves
-      // to: nothing below may take the answer for an object.
-      const body = (await response.json().catch(() => ({}))) as Answer | null;
+      return [
+        response,
+        (await response.json().catch(() => ({}))) as Answer | null,
+      ];
+    };
+
+    // The check whose token goes with the submit, if any. Only to the
+    // plugin's own route: anywhere else the markup is a post author's.
+    let sent: Captcha | null = null;
+    const attach = async (check: Captcha): Promise<boolean> => {
+      const token = await tokenFor(check, form);
+      if (token !== null) {
+        payload.captchaToken = token;
+        sent = check;
+      }
+      return token !== null;
+    };
+
+    try {
+      stopWarming();
+      if (route && captcha) {
+        await attach(captcha);
+      }
+      let [response, body] = await send();
+
+      // A token the route asked for, or one for another check than the one
+      // its refusal names (a page cached without the form's key, or with
+      // one GRO has replaced since): one more submit, with a token for the
+      // check named. Without a token there is no point, and the refusal
+      // shows as it is.
+      const retry =
+        route && !response.ok ? retryWith(response.status, body, sent) : null;
+      if (retry && (await attach(retry))) {
+        [response, body] = await send();
+      }
 
       if (response.ok) {
         // Only the route's own answer says a submission succeeded. Any other
@@ -1024,9 +1079,13 @@ const setup = (form: HTMLFormElement): void => {
   // Only once the form's own listener is on, so a form whose setup throws
   // (see wire below) is left as the page wrote it. The address this browser
   // used before, or the member's, goes only into a form that posts to the
-  // plugin's own submit route: any other action is somewhere a post's author
+  // plugin's own submit route, and only such a form loads its spam check
+  // ahead of the submit: any other action is somewhere a post's author
   // chose.
   if (ownRoute(attr(form, 'action'), SUBMIT_ROUTE)) {
+    if (captcha) {
+      stopWarming = warm(form, captcha);
+    }
     const stored = readStored();
     if (stored.email) {
       email.value = stored.email;

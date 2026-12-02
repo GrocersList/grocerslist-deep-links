@@ -96,6 +96,12 @@
  *                           box takes --gl-form-accent (accent-color)
  * .gl-form__status          the result line (role=status)
  * .gl-form__success         a <template> holding the success message
+ * .gl-form__legal           under a form GRO's spam check protects
+ *                           (FormCaptcha.php): the reCAPTCHA notice Google
+ *                           asks for in place of its badge, which the view
+ *                           script hides. Small, in the copy's colour; a
+ *                           line of its own in every layout, as wide as the
+ *                           form and never widening it
  * .gl-form__hp              the honeypot, clipped in place. The rendered
  *                           element repeats this rule inline, so an
  *                           optimizer that drops this stylesheet cannot show
@@ -231,7 +237,8 @@
 .gl-form .gl-form__form .gl-form__title,
 .gl-form .gl-form__form .gl-form__title-text,
 .gl-form .gl-form__form .gl-form__description,
-.gl-form .gl-form__form .gl-form__status {
+.gl-form .gl-form__form .gl-form__status,
+.gl-form .gl-form__form .gl-form__legal {
   max-width: none;
   margin: 0;
   padding: 0;
@@ -271,19 +278,43 @@
   text-align: start;
 }
 
+/* Small, and in the copy's own colour rather than a faded one: it reads
+   wherever the description does. Its width is the form's, and it adds none
+   to the form's own: where a form is as wide as its content (a core Row or
+   Stack, a recipe card column, a table cell), its one line of text would
+   count in that width and widen the form past one without the check.
+   width: 0 gives it no width of its own there, and min-width: 100%, a
+   percentage and so nothing there either, makes it as wide as the form,
+   where its text wraps. No size containment, which this sheet keeps out
+   (GL-2508). The status line has no such rule: it is hidden until a submit
+   gives it a message. */
+.gl-form .gl-form__form .gl-form__legal {
+  display: block;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  font-size: 0.75em;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: start;
+}
+
 /* A theme's ornaments on paragraphs, and its drop cap. */
 .gl-form .gl-form__form .gl-form__title::before,
 .gl-form .gl-form__form .gl-form__title::after,
 .gl-form .gl-form__form .gl-form__description::before,
 .gl-form .gl-form__form .gl-form__description::after,
 .gl-form .gl-form__form .gl-form__status::before,
-.gl-form .gl-form__form .gl-form__status::after {
+.gl-form .gl-form__form .gl-form__status::after,
+.gl-form .gl-form__form .gl-form__legal::before,
+.gl-form .gl-form__form .gl-form__legal::after {
   content: none;
 }
 
 .gl-form .gl-form__form .gl-form__title::first-letter,
 .gl-form .gl-form__form .gl-form__description::first-letter,
-.gl-form .gl-form__form .gl-form__status::first-letter {
+.gl-form .gl-form__form .gl-form__status::first-letter,
+.gl-form .gl-form__form .gl-form__legal::first-letter {
   float: none;
   margin: 0;
   padding: 0;
@@ -823,6 +854,17 @@
   flex: 1 1 100%;
 }
 
+/* A line of its own too, by its min-width, and as one more item in the row
+   it would still count in a width sized to the form's content: its basis,
+   which a browser may size an item by there (0, not 100%, which would read
+   as its text), and one column gap, which its end margin takes back (the
+   form's 1.5em in the notice's 0.75em type). It does not grow into that
+   room, so it stays the form's width. */
+.gl-form--split .gl-form__form .gl-form__legal {
+  flex: 0 0 0;
+  margin-inline-end: -2em;
+}
+
 .gl-form--split .gl-form__form .gl-form__field {
   align-self: center;
 }
@@ -854,6 +896,13 @@
 
 .gl-form--compact .gl-form__form .gl-form__status {
   flex: 1 1 100%;
+}
+
+/* As in the split layout: the form's 0.75em column gap, in the notice's
+   0.75em type. */
+.gl-form--compact .gl-form__form .gl-form__legal {
+  flex: 0 0 0;
+  margin-inline-end: -1em;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -3,7 +3,8 @@
 This plugin connects to GRO (formerly Grocers List) APIs to generate deep links
 for affiliate URLs, to show the creator's GRO forms, to send the site's
 published posts to GRO for the creator's Digest emails, and to run the
-creator's paid memberships.
+creator's paid memberships. When GRO's spam check is on for the creator, its
+GRO forms also load Google reCAPTCHA in visitors' browsers (below).
 
 - Service: GRO, formerly Grocers List (https://gro.co), provided by GRO
   Holdings, Inc. The plugin calls GRO's API at app.grocerslist.com from the
@@ -88,6 +89,36 @@ creator's paid memberships.
   sends that email and does not add the visitor to the creator's contacts. The
   request is made server-to-server with the site's GRO API key; no WordPress
   user account is created.
+- Spam protection, with Google reCAPTCHA (a separate service: Google
+  reCAPTCHA Enterprise, provided by Google LLC, which GRO uses as Google
+  Cloud's customer, under Google Cloud's terms). Spam protection is off until
+  the creator turns it on in GRO. Once it is on and GRO's spam check is
+  available for the creator's account (the creator needs no Google account or
+  keys), each of their GRO forms loads Google's reCAPTCHA script
+  (`https://www.google.com/recaptcha/enterprise.js`, with GRO's site key) in
+  the visitor's browser the first time the visitor clicks, taps or types in
+  the form, or submits it; a popup opening loads nothing until the visitor
+  does. A page whose GRO forms do not have the check never loads it. The
+  script collects hardware and software information, such as device and
+  application data, sends it to Google, and sets a `_grecaptcha` cookie in
+  the visitor's browser. When the visitor submits the form, the script asks
+  Google for a token, which the form sends to the site with the submission;
+  the site passes it on to GRO with the rest of the submission (above), and
+  GRO sends it to Google's reCAPTCHA Enterprise API to check it. Google
+  processes this data on GRO's behalf, only for security, fraud and abuse
+  prevention: here, telling people from bots. The plugin stores neither the
+  token nor anything reCAPTCHA collects, and does not log the token. Under
+  each such form the plugin shows the notice Google asks for in place of its
+  badge: "This site is protected by reCAPTCHA." Google's badge can show as
+  well on a page that also uses another plugin's reCAPTCHA, and shows instead
+  on a page cached before the form had the check, which has no notice. It
+  also shows again once the visitor closes the popup, or a content gate
+  opens in place of its form, unless another GRO form on the page still
+  shows the notice. The
+  creator should mention spam protection by Google reCAPTCHA in their site's
+  privacy policy.
+  [Google Cloud Terms of Service](https://cloud.google.com/terms) and
+  [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice).
 - When the creator edits a form, or changes the brand colours their forms
   use, GRO sends the site a notice that names that form and carries no
   visitor data (`POST /wp-json/grocerslist/v1/forms/invalidate`), one per
@@ -158,6 +189,9 @@ Legal:
 
 - [Creator Terms of Service](https://gro.co/creator-tos)
 - [Privacy Policy](https://gro.co/privacy)
+- Google reCAPTCHA Enterprise, which GRO uses under Google Cloud's terms:
+  [Google Cloud Terms of Service](https://cloud.google.com/terms) and
+  [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice)
 
 ---
 

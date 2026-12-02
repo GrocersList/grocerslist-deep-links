@@ -324,6 +324,8 @@ class FormRenderer
             $form['picture'] = null;
         }
 
+        $captcha = $form['captcha'];
+
         $html = '<div ' . self::wrapperAttributes($form, $source) . '>'
             . self::header($form)
             . '<form class="gl-form__form" method="post" action="' . esc_url(rest_url('grocerslist/v1/forms/submit')) . '" novalidate'
@@ -335,6 +337,7 @@ class FormRenderer
             . ' data-gl-event="' . ($form['kind'] === 'SAVE_TO_EMAIL' ? 'grocerslist:saved' : 'grocerslist:subscribed') . '"'
             . ($redirect !== '' ? ' data-gl-redirect="' . esc_url($redirect, ['http', 'https']) . '"' : '')
             . ' data-gl-i18n="' . esc_attr((string) wp_json_encode(self::viewStrings($form['kind'], $form['optInRequired']))) . '"'
+            . ($captcha !== null ? $captcha->formAttributes() : '')
             . ($form['heading'] !== '' ? ' aria-labelledby="' . $titleId . '"' : '')
             . '>';
 
@@ -375,7 +378,8 @@ class FormRenderer
         $html .= '</div>';
 
         $html .= '<p class="gl-form__status" id="' . $statusId . '" role="status" aria-live="polite" tabindex="-1"></p>'
-            . '<template class="gl-form__success">' . esc_html($form['successMessage']) . '</template>';
+            . '<template class="gl-form__success">' . esc_html($form['successMessage']) . '</template>'
+            . ($captcha !== null ? $captcha->attribution() : '');
 
         $html .= '<div class="gl-form__hp" style="' . esc_attr(self::HONEYPOT_STYLE) . '" aria-hidden="true">'
             . '<label>' . esc_html__('Website', 'grocers-list')
@@ -521,6 +525,9 @@ class FormRenderer
             // A content gate shows what it hides in place, so it never leaves.
             'redirectUrl'      => $kind === 'CONTENT_GATE' ? '' : self::redirectUrl($design['redirectUrl'] ?? null),
             'colors'           => $useBrandColors ? self::brandColors($design, $brand) : [],
+            // The spam check (FormCaptcha), null for none: a config without
+            // spamProtection, as from a GRO before it, renders as before.
+            'captcha'          => FormCaptcha::forConfig($config),
         ];
     }
 

@@ -3,6 +3,7 @@
 namespace GrocersList\Rest;
 
 use GrocersList\Blocks\ContentGateBlock;
+use GrocersList\Blocks\FormCaptcha;
 use GrocersList\Blocks\FormRenderer;
 use GrocersList\Blocks\FormSignature;
 use GrocersList\Blocks\GateContent;
@@ -118,6 +119,10 @@ class FormsController extends PublicFormController
                 // carries no gate, never a refused submission.
                 'gateId'     => ['type' => 'string'],
                 'gatePostId' => ['type' => 'integer'],
+                // The spam check's token (FormCaptcha). No maxLength: one
+                // past GRO's cap goes as none rather than refusing the
+                // submission. Never logged.
+                'captchaToken' => ['type' => 'string'],
             ],
         ]);
 
@@ -316,11 +321,24 @@ class FormsController extends PublicFormController
         ]);
 
         $payload = (array) $payload;
+
+        // Set after grocerslist_form_payload, so a site's filter can neither
+        // drop the spam check nor forge one: GRO gets the check the form's
+        // config asks for, with the visitor's token when they sent one, and
+        // no captcha at all for a form without one, which a GRO before the
+        // check would refuse. With no token the submission still goes: GRO
+        // decides, and in its monitor mode takes it.
+        unset($payload['captcha']);
+        $captcha = FormCaptcha::forConfig($config);
+        if ($captcha !== null) {
+            $payload['captcha'] = $captcha->payload(FormCaptcha::token($request->get_param('captchaToken')));
+        }
+
         // Read after grocerslist_form_payload, so the Advanced Tracking
         // hand-off and the gate cookie both answer to the subscribe a site
         // filtering the payload left behind.
         $subscribed = self::subscribed($payload);
-        $answer = $this->answer(ApiClient::submitForm($apiKey, $formId, $payload), $formId, $kind, $subscribed);
+        $answer = $this->answer($this->sendToGro($apiKey, $formId, $payload), $formId, $kind, $subscribed, $captcha);
 
         if ($answer->get_status() === 200 && $subscribed) {
             $this->gateCookie->issue();
@@ -371,6 +389,73 @@ class FormsController extends PublicFormController
     }
 
     /**
+     * GRO's answer to the submission, sent once more without its captcha
+     * when GRO refuses the key itself (groRefusesCaptcha()): a GRO from
+     * before the spam check (its release rolled back, or an older server
+     * still answering during a deploy) while this site holds a config a
+     * newer one sent. The form is then re-read, as after a 404, so its next
+     * render and submit go without the check; after the resend, so the
+     * visitor's submission goes first. Only once, and only for a payload
+     * that carried captcha, which the plugin alone sets (submit()). A GRO
+     * with the check never answers that way, whatever the visitor sends, so
+     * the resend is no way around it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array|\WP_Error
+     */
+    private function sendToGro(string $apiKey, string $formId, array $payload)
+    {
+        $response = ApiClient::submitForm($apiKey, $formId, $payload);
+        if (!array_key_exists('captcha', $payload) || !self::groRefusesCaptcha($response)) {
+            return $response;
+        }
+
+        Logger::debug('FormsController: GRO answered 400, not knowing captcha; sending again without it, formId=' . self::logId($formId));
+        unset($payload['captcha']);
+        $response = ApiClient::submitForm($apiKey, $formId, $payload);
+        $this->forms->invalidate($formId);
+
+        return $response;
+    }
+
+    /**
+     * Whether GRO refused the submission for carrying captcha at all: a 400
+     * whose problem says, in its detail or in one of its errors' messages,
+     * that captcha is a key it does not know, in zod's words of any version
+     * ('Unrecognized key: "captcha"', "Unrecognized key(s) in object:
+     * 'captcha'"). The key comes after those words, so an unknown key inside
+     * captcha ('captcha: Unrecognized key: "score"') is not this, and only
+     * the whole word counts. GRO's validator names keys, never what the
+     * visitor typed. Any other 400 is GRO's answer as it stands.
+     *
+     * @param array|\WP_Error $response
+     */
+    private static function groRefusesCaptcha($response): bool
+    {
+        if (is_wp_error($response) || (int) wp_remote_retrieve_response_code($response) !== 400) {
+            return false;
+        }
+
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if (!is_array($body)) {
+            return false;
+        }
+
+        $messages = [$body['detail'] ?? null];
+        foreach (isset($body['errors']) && is_array($body['errors']) ? $body['errors'] : [] as $error) {
+            $messages[] = is_array($error) ? ($error['message'] ?? null) : null;
+        }
+
+        foreach ($messages as $message) {
+            if (is_string($message) && preg_match('/unrecognized key.*\bcaptcha\b/i', $message) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * GRO's answer as this route's: on a 2xx, its status and, when GRO sends
      * one and the submission subscribed, its Advanced Tracking hand-off —
      * unless that 2xx says itself that GRO did not do it (groDenied), which
@@ -379,9 +464,10 @@ class FormsController extends PublicFormController
      *
      * @param array|\WP_Error $response
      * @param bool $subscribed As self::subscribed() read the payload.
+     * @param FormCaptcha|null $captcha The spam check the submission went with.
      * @return \WP_REST_Response
      */
-    private function answer($response, string $formId, string $kind, bool $subscribed)
+    private function answer($response, string $formId, string $kind, bool $subscribed, ?FormCaptcha $captcha)
     {
         if (is_wp_error($response)) {
             Logger::debug('FormsController: GRO could not be reached, formId=' . self::logId($formId));
@@ -443,11 +529,54 @@ class FormsController extends PublicFormController
             return $this->upstreamRateLimited(self::upstreamRetryAfter($response), $kind);
         }
 
+        if ($status === 498) {
+            return $this->captchaRefused($response, $captcha);
+        }
+
         if ($status >= 400 && $status < 500) {
             return $this->upstreamRejected($response);
         }
 
         return $this->upstreamUnavailable();
+    }
+
+    /**
+     * GRO's spam check refusing the submission (its 498), by GRO's code:
+     * captcha_required when it came with no token, captcha_failed for one
+     * GRO did not take (invalid, too low a score, or made on another host);
+     * any other code, or none, is captcha_failed. Each names the form's check
+     * when the config has one, so the view script can get a token for it and
+     * submit once more: from a page cached without the form's key, or with a
+     * key GRO has replaced since. As with every refusal, no gate cookie and
+     * no gate content.
+     *
+     * @param array $response
+     * @return \WP_REST_Response
+     */
+    private function captchaRefused($response, ?FormCaptcha $captcha)
+    {
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        $problem = is_array($body) && ($body['code'] ?? null) === 'captcha_required'
+            ? $this->problem(
+                400,
+                'captcha_required',
+                __('Verification required', 'grocers-list'),
+                __('Please reload the page and try again.', 'grocers-list')
+            )
+            : $this->problem(
+                400,
+                'captcha_failed',
+                __('Verification failed', 'grocers-list'),
+                __("We couldn\u{2019}t confirm this came from a person. Please try again in a moment.", 'grocers-list')
+            );
+
+        if ($captcha !== null) {
+            $data = $problem->get_data();
+            $data['captcha'] = ['provider' => $captcha->provider(), 'siteKey' => $captcha->siteKey()];
+            $problem->set_data($data);
+        }
+
+        return $problem;
     }
 
     /**
