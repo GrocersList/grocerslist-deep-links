@@ -130,6 +130,13 @@ class FormsController extends PublicFormController
                 // a malformed one is ignored, never a refused submission
                 // (keyRefusal()).
                 'captchaToken' => ['type' => 'string'],
+                // The view script's own version (scriptVersion()), passed on
+                // to GRO as a header. Not signed, and never a refusal: a
+                // cached older script sends none, nor does the browser's own
+                // form post. So no WordPress type check, which would answer
+                // a number or an array with its own 400: its callback turns
+                // anything but a short version into none.
+                'scriptVersion' => ['type' => 'string', 'sanitize_callback' => [self::class, 'scriptVersion']],
             ],
         ]);
 
@@ -384,11 +391,16 @@ class FormsController extends PublicFormController
             $payload['captcha'] = $captchaPayload;
         }
 
+        // A header beside the payload, never in it: GRO checks the body
+        // strictly, while a header it does not read yet does no harm. Read
+        // off the request, so grocerslist_form_payload never sees it.
+        $scriptVersion = self::scriptVersion($request->get_param('scriptVersion'));
+
         // Read after grocerslist_form_payload, so the Advanced Tracking
         // hand-off and the gate cookie both answer to the subscribe a site
         // filtering the payload left behind.
         $subscribed = self::subscribed($payload);
-        $answer = $this->answer($this->sendToGro($apiKey, $formId, $payload), $formId, $kind, $subscribed, $captcha);
+        $answer = $this->answer($this->sendToGro($apiKey, $formId, $payload, $scriptVersion), $formId, $kind, $subscribed, $captcha);
 
         if ($answer->get_status() === 200 && $subscribed) {
             $this->gateCookie->issue();
@@ -448,21 +460,22 @@ class FormsController extends PublicFormController
      * visitor's submission goes first. Only once, and only for a payload
      * that carried captcha, which the plugin alone sets (submit()). A GRO
      * with the check never answers that way, whatever the visitor sends, so
-     * the resend is no way around it.
+     * the resend is no way around it. Both go with the view script's version
+     * (scriptVersion()), when the submission had one.
      *
      * @param array<string, mixed> $payload
      * @return array|\WP_Error
      */
-    private function sendToGro(string $apiKey, string $formId, array $payload)
+    private function sendToGro(string $apiKey, string $formId, array $payload, ?string $scriptVersion)
     {
-        $response = ApiClient::submitForm($apiKey, $formId, $payload);
+        $response = ApiClient::submitForm($apiKey, $formId, $payload, $scriptVersion);
         if (!array_key_exists('captcha', $payload) || !self::groRefusesCaptcha($response)) {
             return $response;
         }
 
         Logger::debug('FormsController: GRO answered 400, not knowing captcha; sending again without it, formId=' . self::logId($formId));
         unset($payload['captcha']);
-        $response = ApiClient::submitForm($apiKey, $formId, $payload);
+        $response = ApiClient::submitForm($apiKey, $formId, $payload, $scriptVersion);
         $this->forms->invalidate($formId);
 
         return $response;
@@ -705,6 +718,21 @@ class FormsController extends PublicFormController
         }
 
         return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
+    }
+
+    /**
+     * The version the view script says it is (its scriptVersion, the
+     * plugin's when the script was built), for GRO's x-gl-form-script-version
+     * header; null for none. Anything but a string of a letter or a digit,
+     * then at most 39 more letters, digits, ".", "+" or "-", is none, so
+     * nothing else reaches the header. The submit route's sanitize callback
+     * for the arg too, which never refuses.
+     *
+     * @param mixed $value
+     */
+    public static function scriptVersion($value): ?string
+    {
+        return is_string($value) && preg_match('/^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}\z/', $value) === 1 ? $value : null;
     }
 
     /**

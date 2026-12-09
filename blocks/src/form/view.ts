@@ -839,6 +839,10 @@ const setup = (form: HTMLFormElement): void => {
             ? performance.now()
             : Date.now() - loadedAt
         ),
+        // This script's own version, the plugin's when it was built: the
+        // route passes it on to GRO, which can tell a submit by this script
+        // from one by an older copy, which sends an older one or none.
+        scriptVersion: __GL_PLUGIN_VERSION__,
       };
       // A later field of the same name wins, which is how a ticked opt-in's
       // subscribe=1 overrides the hidden subscribe=0 before it.

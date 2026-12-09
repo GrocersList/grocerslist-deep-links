@@ -65,18 +65,41 @@ class FormRenderer
     private const NOTICE_CHOOSE = 'choose';
     private const NOTICE_MISSING = 'missing';
 
+    /**
+     * The view script's fallback (viewScriptFallback()), up to the JSON of
+     * view.js's URL, its one argument: the first time a <script> under the
+     * script's hashed name fails to load, one for view.js goes in after it,
+     * and never another (s is that one once it is in). Listening on
+     * document, in capture, since a script's error does not bubble, so a tag
+     * a "delay JS" optimizer loads late counts too; by the path's tail, so
+     * does an optimizer's copy under a cache path of its own. Any other
+     * element, any other script and view.js itself are let be, so it cannot
+     * loop. ES5, with no global, and the DOM's methods read off their
+     * prototypes: it runs in the footer, after markup a post's author wrote,
+     * where a form or an image named after one of document's members stands
+     * in for it. The hash's 16 hex digits are the build's
+     * (blocks/vite.config.ts).
+     */
+    private const VIEW_FALLBACK = '(function(d,u,s){var N=Node.prototype;N.addEventListener.call(d,"error",function(e){'
+        . 'var t=e.target;if(!s&&t instanceof HTMLScriptElement'
+        . '&&/^[^?#]*\/blocks\/dist\/form\/view\.[0-9a-f]{16}\.js([?#]|$)/.test(t.src)){'
+        . 's=Document.prototype.createElement.call(d,"script");s.src=u;N.insertBefore.call(t.parentNode,s,t.nextSibling)}},!0)'
+        . '})(document,';
+
     private FormConfigCache $forms;
     private WprmRecipes $wprm;
+    private ViewScriptFile $viewScript;
 
     private static int $instances = 0;
 
     /** Whether the view script has the REST root and the stylesheets' URLs (printRestRoot()) yet. */
     private bool $restRootPrinted = false;
 
-    public function __construct(?FormConfigCache $forms = null, ?WprmRecipes $wprm = null)
+    public function __construct(?FormConfigCache $forms = null, ?WprmRecipes $wprm = null, ?ViewScriptFile $viewScript = null)
     {
         $this->forms = $forms ?? new FormConfigCache();
         $this->wprm = $wprm ?? new WprmRecipes();
+        $this->viewScript = $viewScript ?? new ViewScriptFile();
     }
 
     /**
@@ -84,12 +107,14 @@ class FormRenderer
      * content gate's editor styles depend on it; a page prints it inline,
      * Stylesheets), and the view script, which rendering enqueues with its
      * source as well, so a shortcode works on WordPress versions without the
-     * block API, where nothing registers it.
+     * block API, where nothing registers it. The script's file is the one
+     * named after its contents (ViewScriptFile); its ver stays the plugin's
+     * version.
      */
     public function registerAssets(): void
     {
         wp_register_style(self::STYLE, self::assetUrl('assets/blocks/form/style.css'), [], Config::getPluginVersion());
-        wp_register_script(self::VIEW_SCRIPT, self::assetUrl('blocks/dist/form/view.js'), [], Config::getPluginVersion(), true);
+        wp_register_script(self::VIEW_SCRIPT, self::assetUrl($this->viewScript->path()), [], Config::getPluginVersion(), true);
     }
 
     /**
@@ -419,7 +444,7 @@ class FormRenderer
      */
     public function enqueueAssets(): void
     {
-        wp_enqueue_script(self::VIEW_SCRIPT, self::assetUrl('blocks/dist/form/view.js'), [], Config::getPluginVersion(), true);
+        wp_enqueue_script(self::VIEW_SCRIPT, self::assetUrl($this->viewScript->path()), [], Config::getPluginVersion(), true);
         $this->printRestRoot();
     }
 
@@ -438,7 +463,8 @@ class FormRenderer
      * (Stylesheets), and without these takes them from its own src. The
      * version goes on with add_query_arg(), as WordPress versions a <link>:
      * a CDN's, a domain mapper's or a multilingual plugin's plugins_url
-     * filter may have given the URL a query already.
+     * filter may have given the URL a query already. And, where the script
+     * loads under its hashed name, its fallback (viewScriptFallback()).
      */
     private function printRestRoot(): void
     {
@@ -456,8 +482,30 @@ class FormRenderer
             ],
         ]);
         if (is_string($data)) {
-            $this->restRootPrinted = wp_add_inline_script(self::VIEW_SCRIPT, 'window.grocerslistForms = ' . $data . ';', 'before');
+            $this->restRootPrinted = wp_add_inline_script(
+                self::VIEW_SCRIPT,
+                'window.grocerslistForms = ' . $data . ';' . $this->viewScriptFallback($version),
+                'before'
+            );
         }
+    }
+
+    /**
+     * VIEW_FALLBACK, loading view.js at $version, as the stylesheets' URLs
+     * are versioned: a page cached under an earlier release asks for that
+     * release's hashed file, which the update removed, and a cache the
+     * plugin cannot purge serves it until it expires. '' where the script
+     * loads as view.js already (ViewScriptFile found no manifest to use).
+     */
+    private function viewScriptFallback(string $version): string
+    {
+        if ($this->viewScript->path() === ViewScriptFile::FALLBACK) {
+            return '';
+        }
+
+        $url = wp_json_encode(add_query_arg('ver', $version, self::assetUrl(ViewScriptFile::FALLBACK)));
+
+        return is_string($url) ? self::VIEW_FALLBACK . $url . ');' : '';
     }
 
     private static function assetUrl(string $path): string

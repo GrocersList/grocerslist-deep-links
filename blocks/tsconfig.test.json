@@ -20,5 +20,5 @@
     "noFallthroughCasesInSwitch": true,
     "allowSyntheticDefaultImports": true
   },
-  "include": ["tests", "vitest.config.ts"]
+  "include": ["tests", "vitest.config.ts", "src/build-constants.d.ts"]
 }

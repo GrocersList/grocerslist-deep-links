@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import path from 'path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vite';
@@ -29,6 +31,28 @@ const ENTRIES: Record<string, { input: string; output: string }> = {
     output: 'content-gate/editor.js',
   },
 };
+
+// The plugin's version, from the Version: line of grocerslist.php's header
+// (the line WordPress reads), which the view script reports with each submit.
+// The public mirror publishes blocks/ beside grocerslist.php too; a build with
+// no such file or line gets '', which the submit route takes for no version.
+const PLUGIN_VERSION = (() => {
+  try {
+    const header = readFileSync(
+      new URL('../grocerslist.php', import.meta.url),
+      'utf8'
+    );
+    return /^[ \t/*#@]*Version:[ \t]*(\S+)/im.exec(header)?.[1] ?? '';
+  } catch {
+    return '';
+  }
+})();
+
+// The length of the view script's hash, in hex digits: what
+// Blocks/ViewScriptFile.php accepts, what blocks/src/form/dom.ts finds the
+// script by, and what FormRenderer's fallback to view.js knows a failed tag
+// by.
+const HASH_LENGTH = 16;
 
 // The start of an IIFE as Rollup writes one: (function(a,b){"use strict";
 const IIFE_START = /\(function\([^()]*\)\{(?:"use strict";)?/;
@@ -62,21 +86,65 @@ const helpersInsideIife = (): Plugin => ({
   },
 });
 
+// The view build writes the script twice, the same bytes under two names:
+// form/view.<hash>.js, the name FormRenderer loads, and form/view.js, the one
+// name of every release before, which a page cached then still asks for; and
+// form/view.asset.php, which tells the plugin the first
+// (Blocks/ViewScriptFile.php). A JavaScript optimizer can keep its minified
+// copy of a file under a key made from the file's path alone, ?ver= dropped,
+// and serve it for as long as it has it, the previous release's script after
+// an update: a name that changes with the bytes is a file it has never seen.
+// Hashed here, from the bytes as they ship (helpersInsideIife has run), not by
+// Rollup's [hash], which it works out before generateBundle.
+const viewScriptFiles = (): Plugin => ({
+  name: 'grocerslist:view-script-files',
+  apply: 'build',
+  enforce: 'post',
+  generateBundle(_options, bundle) {
+    const view = bundle[ENTRIES.view.output];
+    if (!view || view.type !== 'chunk') {
+      return this.error(`The view build wrote no ${ENTRIES.view.output}`);
+    }
+
+    const hash = createHash('sha256').update(view.code).digest('hex');
+    const file = `view.${hash.slice(0, HASH_LENGTH)}.js`;
+    this.emitFile({
+      type: 'asset',
+      fileName: `form/${file}`,
+      source: view.code,
+    });
+    this.emitFile({
+      type: 'asset',
+      fileName: 'form/view.asset.php',
+      source:
+        "<?php\n\nif (!defined('ABSPATH')) {\n    exit;\n}\n\n" +
+        `return ['file' => '${file}'];\n`,
+    });
+  },
+});
+
 // Fails the build unless each script is one IIFE and nothing else: whatever
 // sits beside it is a global on every page that loads the script. It checks
 // the output, whatever put it there, so a Vite or Rollup whose IIFE the
-// plugin above no longer finds cannot ship leaking scripts.
+// plugin above no longer finds cannot ship leaking scripts. A script written
+// as an asset (the view script's hashed copy) is held to the same.
 const oneIifePerScript = (): Plugin => ({
   name: 'grocerslist:one-iife-per-script',
   apply: 'build',
   enforce: 'post',
   generateBundle(_options, bundle) {
     Object.values(bundle).forEach(output => {
-      if (output.type !== 'chunk') {
+      if (output.type !== 'chunk' && !output.fileName.endsWith('.js')) {
         return;
       }
 
-      const { body } = this.parse(output.code);
+      const code =
+        output.type === 'chunk'
+          ? output.code
+          : typeof output.source === 'string'
+            ? output.source
+            : Buffer.from(output.source).toString();
+      const { body } = this.parse(code);
       const statement = body.length === 1 ? body[0] : null;
       const iife =
         statement !== null &&
@@ -103,7 +171,14 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [helpersInsideIife(), oneIifePerScript()],
+    plugins: [
+      helpersInsideIife(),
+      ...(mode === 'view' ? [viewScriptFiles()] : []),
+      oneIifePerScript(),
+    ],
+    define: {
+      __GL_PLUGIN_VERSION__: JSON.stringify(PLUGIN_VERSION),
+    },
     esbuild: {
       jsx: 'transform',
       jsxFactory: 'createElement',

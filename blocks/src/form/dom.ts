@@ -81,9 +81,13 @@ const STATES: Record<string, string[]> = {
 };
 
 // The view script's own address as the page asked for it: the plugin's root,
-// then blocks/dist/form/view.js, then the query its stylesheets are asked for
-// with too (?ver=…).
-const VIEW_URL = /^([^?#]*\/)blocks\/dist\/form\/view\.js([?#].*)?$/;
+// then blocks/dist/form/ and the script under either of its names, the one
+// the build gives it after its contents (view.<16 hex digits>.js, which
+// FormRenderer prints) or view.js (the same file, the one name of every
+// release before, which a page cached then asks for), then the query its
+// stylesheets are asked for with too (?ver=…).
+const VIEW_URL =
+  /^([^?#]*\/)blocks\/dist\/form\/view(?:\.[0-9a-f]{16})?\.js([?#].*)?$/;
 
 const viewUrl = (script?: HTMLScriptElement | null) =>
   VIEW_URL.exec(script?.src || '');
@@ -91,14 +95,19 @@ const viewUrl = (script?: HTMLScriptElement | null) =>
 // Read as the script runs, the only time document.currentScript is this
 // script, and through Document.prototype, past a form or an image named
 // currentScript. Combined into one file with others by an optimizer, it has
-// that file's address, and only a <script> of the plugin's own can say.
+// that file's address, and only a <script> of the plugin's own can say: the
+// first whose address is the script's, by either name.
 const CURRENT_SCRIPT = Object.getOwnPropertyDescriptor(
   Document.prototype,
   'currentScript'
 );
 const LOADED_FROM =
   viewUrl(CURRENT_SCRIPT?.get?.call(document)) ||
-  viewUrl(all<HTMLScriptElement>('script[src*="blocks/dist/form/view.js"]')[0]);
+  viewUrl(
+    all<HTMLScriptElement>('script[src*="blocks/dist/form/view."]').find(
+      script => viewUrl(script) !== null
+    )
+  );
 
 // Whether url is an absolute URL of file, on the page's origin or on the one
 // this script came from (a CDN's). FormRenderer prints the URLs, but read

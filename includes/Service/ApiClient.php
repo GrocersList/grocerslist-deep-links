@@ -697,19 +697,28 @@ class ApiClient
      * @param string $apiKey
      * @param string $hash
      * @param array $payload {email, firstName?, subscribe, optInShown, page: {url, title, categories, imageUrl?}, captcha?: {provider: 'GRO', token?}}
+     * @param string|null $scriptVersion The version the form's view script
+     *                                   reported (FormsController::scriptVersion()),
+     *                                   sent as x-gl-form-script-version; no
+     *                                   such header without one.
      * @return array|\WP_Error
      */
-    static function submitForm(string $apiKey, string $hash, array $payload)
+    static function submitForm(string $apiKey, string $hash, array $payload, ?string $scriptVersion = null)
     {
         if (!$apiKey) return new \WP_Error('invalid_api_key', 'Invalid API key');
 
+        $headers = [
+            'Content-Type' => 'application/json',
+            'Accept' => 'application/json',
+            'x-api-key' => $apiKey,
+            'x-gl-plugin-version' => Config::getPluginVersion(),
+        ];
+        if ((string) $scriptVersion !== '') {
+            $headers['x-gl-form-script-version'] = $scriptVersion;
+        }
+
         return wp_remote_post("https://" . Config::getApiBaseDomain() . "/api/v1/creator-api/forms/" . rawurlencode($hash) . "/submit", [
-            'headers' => [
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-                'x-api-key' => $apiKey,
-                'x-gl-plugin-version' => Config::getPluginVersion(),
-            ],
+            'headers' => $headers,
             'body' => wp_json_encode($payload),
             'timeout' => 25,
         ]);
