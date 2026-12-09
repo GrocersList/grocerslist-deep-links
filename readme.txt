@@ -3,7 +3,7 @@ Contributors: grocerslist
 Tags: email marketing, forms, memberships, content gating, affiliate
 Requires at least: 4.4
 Tested up to: 7.1
-Stable tag: 1.35.0
+Stable tag: 1.35.1
 Requires PHP: 7.4
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -165,3 +165,5 @@ The detail never carries the visitor's email address, raw or hashed, and nothing
 = 1.35.0 =
 * GRO Forms spam protection: off until you turn it on, in GRO (Emails → Settings) or in the plugin's settings. Once it is on and GRO's check is available for your account, your GRO forms (signup, Save to Email, content gate and popup) check with Google reCAPTCHA that a person is signing up, with no keys to set up. Its script loads only once a visitor starts using a form, and a short notice under the form names reCAPTCHA. A scripted submission that leaves out the form's own timing value is now refused; a browser's plain form post, sent when JavaScript is off, still goes through.
 * GRO Forms spam protection settings: a new Spam Protection section in the plugin's settings turns spam protection on or off for your GRO forms, or uses your own Google reCAPTCHA v3 or Cloudflare Turnstile keys instead of GRO's check, with a minimum score for reCAPTCHA v3. Your secret key stays on your site, and your forms keep GRO's check until both of your keys are saved.
+= 1.35.1 =
+* Fix: on sites that minify JavaScript with WP Rocket or WP Fastest Cache, GRO forms could keep running the previous release's script after a plugin update, so changes to the forms, such as spam protection's check, did not take effect until that cache was cleared. The form script now loads under a file name that changes whenever the script does, so those sites pick up the new one with the update.
